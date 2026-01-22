@@ -9,12 +9,19 @@
     "dev": "tsx watch src/server.ts",
     "dev:server": "tsx watch src/server.ts",
     "start": "tsx --import ./src/telemetry.ts ./src/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:langgraph": "tsx src/langgraph/test-harness.ts",
+    "test:durability": "tsx src/langgraph/test-durability.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
     "@inngest/agent-kit": "^0.13.2",
     "@inngest/realtime": "^0.4.5",
+    "@langchain/anthropic": "^1.3.11",
+    "@langchain/core": "^1.1.16",
+    "@langchain/langgraph": "^1.1.1",
+    "@langchain/langgraph-checkpoint-postgres": "^1.0.0",
+    "@langchain/langgraph-sdk": "^1.5.5",
     "@opentelemetry/api": "^1.9.0",
     "@opentelemetry/auto-instrumentations-node": "^0.67.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.208.0",
