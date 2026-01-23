@@ -51,6 +51,13 @@ import { inngestFunctions, userChannel, AGENT_STREAM_TOPIC } from './inngest/ind
 import { historyAdapter } from './db/index';
 import { ensureSchema } from './db/postgres';
 import { config, validateConfig } from './config';
+import { langgraphApp, cleanupLangGraph } from './langgraph/server';
+
+/**
+ * Feature flag for LangGraph implementation.
+ * When enabled, /api/chat forwards to LangGraph SSE endpoint.
+ */
+const USE_LANGGRAPH = process.env.USE_LANGGRAPH === 'true';
 
 /**
  * Input Validation Helpers
@@ -101,8 +108,13 @@ app.get('/api/health', (c) =>
     status: 'ok',
     service: 'agent-server',
     timestamp: new Date().toISOString(),
+    langgraph: USE_LANGGRAPH,
   })
 );
+
+// Mount LangGraph routes
+// These are always available at /api/langgraph/* for direct access
+app.route('/', langgraphApp);
 
 // Inngest serve handler - handles function execution
 app.on(['GET', 'POST', 'PUT'], '/api/inngest', (c) => {
@@ -117,8 +129,8 @@ app.on(['GET', 'POST', 'PUT'], '/api/inngest', (c) => {
 /**
  * Chat endpoint for useAgents hook.
  *
- * Sends 'agent/chat.requested' event to Inngest which triggers the
- * agentChat function for durable execution.
+ * When USE_LANGGRAPH=true, forwards to LangGraph SSE endpoint.
+ * Otherwise, sends 'agent/chat.requested' event to Inngest for durable execution.
  *
  * Request body (from useAgents):
  * - userMessage: { id, content, role } - The user's message
@@ -128,10 +140,28 @@ app.on(['GET', 'POST', 'PUT'], '/api/inngest', (c) => {
  * - history: Optional conversation history
  *
  * Response:
- * - success: true if event was sent successfully
- * - threadId: The thread ID (created if not provided)
+ * - If USE_LANGGRAPH: SSE stream of events
+ * - Otherwise: { success: true, threadId: string }
  */
 app.post('/api/chat', async (c) => {
+  // Forward to LangGraph if feature flag is enabled
+  if (USE_LANGGRAPH) {
+    console.log('[Server] Forwarding /api/chat to LangGraph');
+    // Forward to LangGraph endpoint using Hono's internal routing
+    const url = new URL(c.req.url);
+    url.pathname = '/api/langgraph/chat';
+    const body = await c.req.json();
+    const headers = new Headers(c.req.raw.headers);
+    headers.set('Content-Type', 'application/json');
+    const forwardRequest = new Request(url.toString(), {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers,
+    });
+    return langgraphApp.fetch(forwardRequest);
+  }
+
+  // Existing Inngest implementation
   try {
     const body = await c.req.json();
     const { userMessage, threadId: clientThreadId, userId, channelKey, history } = body as {
@@ -443,6 +473,23 @@ async function startServer() {
     console.log(`  Chat endpoint: http://localhost:${port}/api/chat`);
     console.log(`  Realtime token: http://localhost:${port}/api/realtime/token`);
     console.log(`  Approve tool: http://localhost:${port}/api/approve-tool`);
+    if (USE_LANGGRAPH) {
+      console.log(`  LangGraph chat: http://localhost:${port}/api/langgraph/chat`);
+      console.log(`  LangGraph approve: http://localhost:${port}/api/langgraph/approve`);
+      console.log(`  LangGraph state: http://localhost:${port}/api/langgraph/state/:threadId`);
+      console.log(`  [INFO] USE_LANGGRAPH=true: /api/chat forwards to LangGraph`);
+    }
+
+    // Handle graceful shutdown
+    const shutdown = async () => {
+      console.log('\nShutting down...');
+      if (USE_LANGGRAPH) {
+        await cleanupLangGraph();
+      }
+      process.exit(0);
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
 
     serveHono({
       fetch: app.fetch,

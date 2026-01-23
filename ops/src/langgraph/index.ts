@@ -8,6 +8,8 @@
  * Main exports:
  * - createAgentGraph: Factory function to create the compiled StateGraph
  * - AgentState: State annotation for type-safe state management
+ * - streamAgentResponse: Async generator for SSE streaming
+ * - langgraphApp: Hono app with LangGraph routes
  * - Individual tools and nodes for testing and customization
  */
 
@@ -19,6 +21,23 @@ export { createAgentGraph, type AgentGraph, routeAfterRouter, routeAfterAgent } 
 
 // Checkpointer (for cleanup during shutdown)
 export { getCheckpointer, closeCheckpointer } from "./checkpointer";
+
+// Streaming
+export {
+  streamAgentResponse,
+  type StreamEvent,
+  type RunStartedData,
+  type AgentSwitchedData,
+  type MessageCompleteData,
+  type ToolCalledData,
+  type HitlRequestedData,
+  type HitlResolvedData,
+  type RunCompletedData,
+  type RunFailedData,
+} from "./streaming";
+
+// Server routes
+export { langgraphApp, cleanupLangGraph } from "./server";
 
 // Node functions
 export {

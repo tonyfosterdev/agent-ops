@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test:langgraph": "tsx src/langgraph/test-harness.ts",
     "test:durability": "tsx src/langgraph/test-durability.ts",
-    "test:hitl": "tsx src/langgraph/test-hitl.ts"
+    "test:hitl": "tsx src/langgraph/test-hitl.ts",
+    "test:streaming": "tsx src/langgraph/test-streaming.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
