@@ -28,3 +28,27 @@ export {
   isCompletionResult,
   isFindingsResult,
 } from "./state-tools";
+
+// Shell execution tools (requires HITL approval)
+export {
+  shellCommandRequestTool,
+  shellTools,
+  validateShellCommand,
+  executeShellCommand,
+  shellExecuteInputSchema,
+  isApprovalNeeded,
+  isValidationError,
+  type ShellExecuteInput,
+  type ShellExecuteResult,
+} from "./shell-execute";
+
+// Dangerous tool wrapper utilities
+export {
+  createDangerousToolHandler,
+  isPendingApproval,
+  isSuccessResult,
+  isErrorResult,
+  isRejectedResult,
+  type ValidationResult,
+  type DangerousToolResult,
+} from "./dangerous-tool-wrapper";

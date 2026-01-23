@@ -2,20 +2,31 @@
  * Coding Agent Node for LangGraph.
  *
  * This agent specializes in code analysis, debugging, and repairs.
- * Phase 1: Read-only tools only (no HITL complexity yet).
- * Phase 3 will add write tools with human approval.
+ * Includes dangerous tool execution with HITL (Human-in-the-Loop) approval.
+ *
+ * HITL Flow:
+ * 1. Agent calls shell_command_execute tool
+ * 2. Tool validates and returns "approval_needed"
+ * 3. Node sets pendingApproval state, graph routes to hitl-approval
+ * 4. After human approval, graph returns to this node
+ * 5. Node checks approvalResult and executes/rejects command
  */
 
 import { ChatAnthropic } from "@langchain/anthropic";
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
-import { ToolMessage } from "@langchain/core/messages";
-import type { AgentStateType } from "../state";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import { randomUUID } from "crypto";
+import type { AgentStateType, PendingApproval } from "../state";
 import {
   readFileTool,
   findFilesTool,
   searchCodeTool,
   completeTaskTool,
   isCompletionResult,
+  shellCommandRequestTool,
+  isApprovalNeeded,
+  executeShellCommand,
+  type ShellExecuteInput,
 } from "../tools";
 import { codingSystemPrompt } from "../../prompts/codingPrompt";
 
@@ -37,14 +48,14 @@ function getCodingModel(): ChatAnthropic {
 
 /**
  * Tools available to the coding agent.
- * Phase 1: Safe tools only (read-only).
- * Phase 3 will add: writeFileTool, shellCommandTool, dockerRestartTool
+ * Includes both safe (read-only) and dangerous (HITL required) tools.
  */
 const tools = [
   readFileTool,
   findFilesTool,
   searchCodeTool,
   completeTaskTool,
+  shellCommandRequestTool, // Requires HITL approval
 ];
 
 /**
@@ -67,15 +78,21 @@ function createCodingAgent(logFindings: unknown | null) {
  * Coding Agent Node function for the StateGraph.
  *
  * This node:
- * 1. Creates a ReAct agent with coding tools
- * 2. Passes log findings context if available
- * 3. Invokes the agent with current messages
- * 4. Processes tool results to extract state updates
- * 5. Returns state updates including new messages
+ * 1. Checks for pending HITL approval result and executes if approved
+ * 2. Creates a ReAct agent with coding tools
+ * 3. Passes log findings context if available
+ * 4. Invokes the agent with current messages
+ * 5. Processes tool results to extract state updates
+ * 6. Detects HITL approval requests and sets pendingApproval
  */
 export async function codingAgentNode(
   state: AgentStateType
 ): Promise<Partial<AgentStateType>> {
+  // Check if we're resuming after HITL approval
+  if (state.approvalResult) {
+    return handleApprovalResult(state);
+  }
+
   // Create agent with log findings context
   const agent = createCodingAgent(state.logFindings);
 
@@ -91,7 +108,6 @@ export async function codingAgentNode(
   };
 
   // Process tool results to extract state changes
-  // Look for completion signal in tool messages
   for (const message of result.messages) {
     if (message instanceof ToolMessage) {
       try {
@@ -106,6 +122,24 @@ export async function codingAgentNode(
           stateUpdate.completionType = "agent_completed";
           stateUpdate.taskSummary = content.taskSummary;
         }
+
+        // Check for HITL approval request
+        if (isApprovalNeeded(content)) {
+          console.log(`[Coding] Shell command requires approval: ${content.command}`);
+          stateUpdate.pendingApproval = {
+            requestId: randomUUID(),
+            toolName: "shell_command_execute",
+            toolInput: {
+              command: content.command,
+              reason: content.reason,
+              workingDirectory: content.workingDirectory,
+              timeout: content.timeout,
+            },
+            reason: content.reason,
+            riskLevel: "high",
+            createdAt: new Date().toISOString(),
+          };
+        }
       } catch {
         // Not JSON or not a state-changing tool result
         continue;
@@ -114,6 +148,126 @@ export async function codingAgentNode(
   }
 
   return stateUpdate;
+}
+
+/**
+ * Handle the result of HITL approval.
+ *
+ * If approved, executes the pending shell command.
+ * If denied, returns a rejection message.
+ */
+async function handleApprovalResult(
+  state: AgentStateType
+): Promise<Partial<AgentStateType>> {
+  const { approvalResult } = state;
+
+  // Get the pending approval info from the last message context
+  // We need to find the original shell command request
+  const lastPendingApproval = findLastPendingApprovalFromMessages(state);
+
+  if (!approvalResult) {
+    console.log("[Coding] No approval result found");
+    return {
+      currentAgent: "coding",
+      approvalResult: null,
+    };
+  }
+
+  if (approvalResult.approved) {
+    console.log("[Coding] Approval granted, executing shell command...");
+
+    // Find the original command from the pending approval tracking
+    const toolInput = lastPendingApproval?.toolInput as ShellExecuteInput | undefined;
+
+    if (!toolInput?.command) {
+      console.error("[Coding] No pending command found to execute");
+      return {
+        messages: [
+          new AIMessage(
+            "Error: Approval received but no pending command found to execute."
+          ),
+        ],
+        currentAgent: "coding",
+        approvalResult: null,
+      };
+    }
+
+    // Execute the command
+    const result = await executeShellCommand(toolInput);
+
+    const resultMessage = result.success
+      ? `Command executed successfully:\n\`\`\`\n${result.output || "(no output)"}\n\`\`\``
+      : `Command failed:\n${result.error}${result.stderr ? `\nStderr: ${result.stderr}` : ""}`;
+
+    console.log(`[Coding] Shell command execution: ${result.success ? "SUCCESS" : "FAILED"}`);
+
+    return {
+      messages: [new AIMessage(resultMessage)],
+      currentAgent: "coding",
+      approvalResult: null, // Clear for next iteration
+    };
+  } else {
+    // Denied
+    const feedback = approvalResult.feedback || "No reason provided";
+    console.log(`[Coding] Approval denied: ${feedback}`);
+
+    return {
+      messages: [
+        new AIMessage(
+          `Shell command execution was denied by human reviewer: ${feedback}`
+        ),
+      ],
+      currentAgent: "coding",
+      approvalResult: null, // Clear for next iteration
+    };
+  }
+}
+
+/**
+ * Find the last pending approval from message history.
+ *
+ * This looks through recent tool messages to find the approval_needed response
+ * that triggered the HITL flow.
+ */
+function findLastPendingApprovalFromMessages(
+  state: AgentStateType
+): PendingApproval | null {
+  // First, check if we have it stored in state (set before HITL)
+  // Note: pendingApproval is cleared by HITL node, so we need to reconstruct
+  // from the last tool message with approval_needed
+
+  // Search backwards through messages for the last shell_command_execute tool result
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const message = state.messages[i];
+    if (message instanceof ToolMessage) {
+      try {
+        const content =
+          typeof message.content === "string"
+            ? JSON.parse(message.content)
+            : message.content;
+
+        if (isApprovalNeeded(content)) {
+          return {
+            requestId: randomUUID(), // Generate a new ID for tracking
+            toolName: "shell_command_execute",
+            toolInput: {
+              command: content.command,
+              reason: content.reason,
+              workingDirectory: content.workingDirectory,
+              timeout: content.timeout,
+            },
+            reason: content.reason,
+            riskLevel: "high",
+            createdAt: new Date().toISOString(),
+          };
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return null;
 }
 
 /**

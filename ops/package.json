@@ -11,7 +11,8 @@
     "start": "tsx --import ./src/telemetry.ts ./src/server.ts",
     "typecheck": "tsc --noEmit",
     "test:langgraph": "tsx src/langgraph/test-harness.ts",
-    "test:durability": "tsx src/langgraph/test-durability.ts"
+    "test:durability": "tsx src/langgraph/test-durability.ts",
+    "test:hitl": "tsx src/langgraph/test-hitl.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",

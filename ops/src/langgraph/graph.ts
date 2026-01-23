@@ -4,10 +4,14 @@
  * This module creates the main agent graph with:
  * - Router node for intent classification
  * - Log Analyzer node for log investigation
- * - Coding node for code analysis (read-only in Phase 1)
+ * - Coding node for code analysis and dangerous tool execution
+ * - HITL Approval node for human-in-the-loop approval flow
  *
  * Graph flow:
  * START -> router -> [log-analyzer | coding] -> router -> ... -> END
+ *
+ * When a dangerous tool is requested:
+ * coding -> hitl-approval -> (pause) -> (resume with approval) -> coding -> ...
  *
  * The router decides which agent handles each turn, and agents return
  * to the router after completing their work. The graph ends when:
@@ -21,6 +25,7 @@ import type { AgentStateType } from "./state";
 import { routerNode, END_MARKER } from "./nodes/router";
 import { logAnalyzerNode } from "./nodes/log-analyzer";
 import { codingAgentNode } from "./nodes/coding";
+import { hitlApprovalNode } from "./nodes/hitl-approval";
 import { getCheckpointer } from "./checkpointer";
 
 /**
@@ -46,11 +51,18 @@ function routeAfterRouter(state: AgentStateType): string {
 /**
  * Routing function called after an agent node.
  *
- * Determines whether to return to router or end:
+ * Determines whether to return to router, go to HITL approval, or end:
+ * - If pendingApproval is set, route to hitl-approval for human decision
  * - If complete is true, go to END
  * - Otherwise, return to router for next iteration
  */
 function routeAfterAgent(state: AgentStateType): string {
+  // Check if HITL approval is needed
+  if (state.pendingApproval) {
+    console.log(`[Graph] HITL approval needed for ${state.pendingApproval.toolName}, routing to hitl-approval`);
+    return "hitl-approval";
+  }
+
   if (state.complete) {
     console.log("[Graph] Agent completed task, routing to END");
     return END;
@@ -59,6 +71,20 @@ function routeAfterAgent(state: AgentStateType): string {
   // Return to router for next iteration
   console.log("[Graph] Returning to router");
   return "router";
+}
+
+/**
+ * Routing function called after HITL approval node.
+ *
+ * Returns to the agent that requested approval so it can:
+ * - Execute the tool if approved
+ * - Return rejection message if denied
+ */
+function routeAfterHitlApproval(state: AgentStateType): string {
+  // Return to the agent that requested approval
+  const targetAgent = state.currentAgent || "coding";
+  console.log(`[Graph] HITL approval processed, returning to ${targetAgent}`);
+  return targetAgent;
 }
 
 /**
@@ -83,6 +109,7 @@ export async function createAgentGraph() {
     .addNode("router", routerNode)
     .addNode("log-analyzer", logAnalyzerNode)
     .addNode("coding", codingAgentNode)
+    .addNode("hitl-approval", hitlApprovalNode)
 
     // Entry point: start -> router
     .addEdge(START, "router")
@@ -94,14 +121,22 @@ export async function createAgentGraph() {
       [END]: END,
     })
 
-    // Agents conditionally return to router or END
+    // Agents conditionally return to router, HITL approval, or END
     .addConditionalEdges("log-analyzer", routeAfterAgent, {
       router: "router",
+      "hitl-approval": "hitl-approval",
       [END]: END,
     })
     .addConditionalEdges("coding", routeAfterAgent, {
       router: "router",
+      "hitl-approval": "hitl-approval",
       [END]: END,
+    })
+
+    // After HITL approval, return to the requesting agent
+    .addConditionalEdges("hitl-approval", routeAfterHitlApproval, {
+      "log-analyzer": "log-analyzer",
+      "coding": "coding",
     });
 
   console.log("[Graph] Compiling graph with checkpointer...");
@@ -117,4 +152,4 @@ export type AgentGraph = Awaited<ReturnType<typeof createAgentGraph>>;
 /**
  * Export graph creation utilities.
  */
-export { routeAfterRouter, routeAfterAgent };
+export { routeAfterRouter, routeAfterAgent, routeAfterHitlApproval };

@@ -160,6 +160,35 @@ Key packages:
 - `ops/packages/dashboard/` - React dashboard with approval UI
 - `ops/packages/shared/` - Common types and utilities
 
+### LangGraph Testing
+
+The LangGraph implementation lives in `ops/src/langgraph/`. To run tests:
+
+```bash
+# Basic test (validates TypeScript, routing logic, loop detection)
+cd ops
+source ../.env  # Load ANTHROPIC_API_KEY
+npm run test:langgraph
+
+# Full test with live Loki (requires Docker stack running)
+./scripts/start.sh --build -d   # Start stack first
+cd ops
+source ../.env
+export LOKI_URL=http://localhost:3100  # Use localhost, not Docker internal URL
+npm run test:langgraph
+```
+
+Expected output with live Loki:
+```
+taskSummary: {"summary":"Identified 3 available services in logs: store-api, warehouse-alpha, and warehouse-beta","success":true}
+```
+
+Key files:
+- `ops/src/langgraph/graph.ts` - StateGraph assembly
+- `ops/src/langgraph/nodes/` - Router, log-analyzer, coding agents
+- `ops/src/langgraph/tools/` - LangChain-compatible tool wrappers
+- `ops/src/langgraph/test-harness.ts` - Test script
+
 ### Docker Commands
 
 ```bash
@@ -583,6 +612,7 @@ Before committing changes, verify:
 - [ ] Inventory reconciliation works
 - [ ] Health checks update warehouse status
 - [ ] Logs appear in Grafana
+- [ ] LangGraph tests pass: `cd ops && npm run test:langgraph` (with LOKI_URL=http://localhost:3100)
 
 ## Useful Resources
 

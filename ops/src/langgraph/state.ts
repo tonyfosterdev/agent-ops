@@ -39,6 +39,28 @@ export interface TaskSummary {
 export type CompletionType = "agent_completed" | "forced_loop_detection" | null;
 
 /**
+ * Schema for pending HITL approval request.
+ * This is set when a dangerous tool requires human approval before execution.
+ */
+export interface PendingApproval {
+  requestId: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  reason: string;
+  riskLevel: "high" | "medium";
+  createdAt: string;
+}
+
+/**
+ * Schema for HITL approval result.
+ * This is set after human approves or denies a pending approval.
+ */
+export interface ApprovalResult {
+  approved: boolean;
+  feedback?: string;
+}
+
+/**
  * Agent state schema using LangGraph Annotation pattern.
  *
  * Each field has:
@@ -96,6 +118,16 @@ export const AgentState = Annotation.Root({
   runId: Annotation<string>({
     reducer: (_, update) => update,
     default: () => "",
+  }),
+
+  // HITL (Human-in-the-Loop) state for dangerous tool approval
+  pendingApproval: Annotation<PendingApproval | null>({
+    reducer: (_, update) => update,
+    default: () => null,
+  }),
+  approvalResult: Annotation<ApprovalResult | null>({
+    reducer: (_, update) => update,
+    default: () => null,
   }),
 });
 

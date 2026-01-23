@@ -183,6 +183,8 @@ async function testRouterClassification() {
       threadId: "test",
       userId: "test",
       runId: "test",
+      pendingApproval: null,
+      approvalResult: null,
     };
 
     try {
@@ -230,6 +232,8 @@ async function testLoopDetection() {
     threadId: "test",
     userId: "test",
     runId: "test",
+    pendingApproval: null,
+    approvalResult: null,
   };
 
   try {

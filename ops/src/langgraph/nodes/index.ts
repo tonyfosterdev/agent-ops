@@ -12,3 +12,4 @@ export {
   CONFIDENCE_THRESHOLD,
   MAX_ITERATIONS_WITHOUT_PROGRESS,
 } from "./router";
+export { hitlApprovalNode } from "./hitl-approval";
