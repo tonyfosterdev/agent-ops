@@ -20,13 +20,6 @@ export interface Config {
     url: string;
   };
 
-  /** Inngest configuration */
-  inngest: {
-    isDev: boolean;
-    eventKey: string | undefined;
-    devServerUrl: string;
-  };
-
   /** OpenTelemetry configuration */
   telemetry: {
     enabled: boolean;
@@ -85,8 +78,6 @@ function buildDatabaseUrl(opts: {
  * requiring proper configuration in production.
  */
 function loadConfig(): Config {
-  const isDev = parseBool(process.env.INNGEST_DEV, true);
-
   return {
     server: {
       port: parseInt(process.env.PORT, 3200),
@@ -105,13 +96,6 @@ function loadConfig(): Config {
           password: process.env.OPS_DB_PASSWORD ?? 'opspassword',
           database: process.env.OPS_DB_DATABASE ?? 'ops_db',
         }),
-    },
-
-    inngest: {
-      isDev,
-      eventKey: process.env.INNGEST_EVENT_KEY,
-      devServerUrl:
-        process.env.INNGEST_DEV_SERVER_URL ?? 'http://inngest-dev:8288',
     },
 
     telemetry: {
@@ -154,11 +138,6 @@ export function validateConfig(): void {
   // Anthropic API key is required for agent operations
   if (!config.anthropic.apiKey) {
     errors.push('ANTHROPIC_API_KEY is required');
-  }
-
-  // In production, Inngest event key is required
-  if (!config.inngest.isDev && !config.inngest.eventKey) {
-    errors.push('INNGEST_EVENT_KEY is required in production');
   }
 
   if (errors.length > 0) {

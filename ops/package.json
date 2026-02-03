@@ -1,7 +1,7 @@
 {
   "name": "agentops",
   "version": "1.0.0",
-  "description": "Durable ops agent framework with Inngest AgentKit",
+  "description": "Durable ops agent framework with LangGraph",
   "type": "module",
   "main": "src/server.ts",
   "scripts": {
@@ -17,8 +17,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
-    "@inngest/agent-kit": "^0.13.2",
-    "@inngest/realtime": "^0.4.5",
+    "@hono/node-server": "^1.19.9",
     "@langchain/anthropic": "^1.3.11",
     "@langchain/core": "^1.1.16",
     "@langchain/langgraph": "^1.1.1",
@@ -30,7 +29,6 @@
     "@opentelemetry/sdk-node": "^0.208.0",
     "@opentelemetry/sdk-trace-base": "^2.3.0",
     "hono": "^4.6.12",
-    "inngest": "^3.45.0",
     "postgres": "^3.4.5",
     "zod": "^4.0.0"
   },

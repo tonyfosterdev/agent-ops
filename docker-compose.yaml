@@ -344,25 +344,7 @@ services:
       - "traefik.http.services.tempo.loadbalancer.server.port=3200"
     restart: unless-stopped
 
-  # Inngest Dev Server
-  inngest-dev:
-    image: inngest/inngest:latest
-    container_name: inngest-dev
-    command: ["inngest", "dev", "-u", "http://agent-server:3200/api/inngest"]
-    ports:
-      - "8288:8288"
-    environment:
-      INNGEST_DEV: "1"
-    networks:
-      - agentops-network
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.inngest.rule=Host(`inngest.localhost`)"
-      - "traefik.http.routers.inngest.entrypoints=web"
-      - "traefik.http.services.inngest.loadbalancer.server.port=8288"
-    restart: unless-stopped
-
-  # Agent Server (Inngest AgentKit)
+  # Agent Server (LangGraph)
   agent-server:
     build:
       context: ./ops
@@ -375,10 +357,6 @@ services:
       WORK_DIR: /workspace
       # Anthropic API
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      # Inngest Configuration
-      INNGEST_DEV: "true"
-      INNGEST_DEV_SERVER_URL: http://inngest-dev:8288
-      INNGEST_BASE_URL: http://inngest-dev:8288
       # Ops Database
       OPS_DB_HOST: ops-db
       OPS_DB_PORT: 5432
@@ -406,8 +384,6 @@ services:
         condition: service_started
       ops-db:
         condition: service_healthy
-      inngest-dev:
-        condition: service_started
       tempo:
         condition: service_started
     labels:
@@ -427,7 +403,6 @@ services:
     container_name: agent-dashboard
     environment:
       VITE_API_URL: http://api.localhost/agents/api
-      VITE_INNGEST_DEV_URL: http://inngest.localhost
     networks:
       - agentops-network
     depends_on:

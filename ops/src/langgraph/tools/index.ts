@@ -42,6 +42,28 @@ export {
   type ShellExecuteResult,
 } from "./shell-execute";
 
+// Write file tools (requires HITL approval)
+export {
+  writeFileRequestTool,
+  writeFileTools,
+  executeWriteFile,
+  writeFileInputSchema,
+  isWriteApprovalNeeded,
+  type WriteFileInput,
+  type WriteFileResult,
+} from "./write-file";
+
+// Docker restart tools (requires HITL approval)
+export {
+  dockerRestartRequestTool,
+  dockerRestartTools,
+  executeDockerRestart,
+  dockerRestartInputSchema,
+  isDockerRestartApprovalNeeded,
+  type DockerRestartInput,
+  type DockerRestartResult,
+} from "./docker-restart";
+
 // Dangerous tool wrapper utilities
 export {
   createDangerousToolHandler,

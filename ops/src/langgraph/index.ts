@@ -2,8 +2,6 @@
  * LangGraph implementation index.
  *
  * This module provides the LangGraph-based agent framework for AgentOps.
- * It's designed to run in parallel with the existing Inngest implementation
- * during the migration period.
  *
  * Main exports:
  * - createAgentGraph: Factory function to create the compiled StateGraph

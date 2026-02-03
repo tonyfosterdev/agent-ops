@@ -7,11 +7,6 @@
  * IMPORTANT: This module must be imported BEFORE any other modules
  * to ensure proper instrumentation. Use the --import flag:
  *   node --import ./dist/telemetry.js ./dist/server.js
- *
- * Integration with Inngest:
- * - extendedTracesMiddleware() in inngest.ts handles step-level tracing
- * - InngestSpanProcessor links Inngest spans to our trace context
- * - The SDK must be created with InngestSpanProcessor in spanProcessors array
  */
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
@@ -46,11 +41,6 @@ async function initTelemetry(): Promise<NodeSDK | null> {
   console.log(`[telemetry]   Service: ${serviceName}`);
   console.log(`[telemetry]   Exporting to: ${otlpEndpoint}`);
 
-  // Import inngest client first - extendedTracesMiddleware will initialize
-  // its own tracer provider, but we'll override it with our SDK
-  const { InngestSpanProcessor } = await import('inngest/experimental');
-  const { inngest } = await import('./inngest.js');
-
   const traceExporter = new OTLPTraceExporter({
     url: otlpEndpoint,
     timeoutMillis: 10000,
@@ -61,12 +51,8 @@ async function initTelemetry(): Promise<NodeSDK | null> {
       [ATTR_SERVICE_NAME]: serviceName,
       [ATTR_SERVICE_VERSION]: process.env.npm_package_version ?? '1.0.0',
     }),
-    // When specifying spanProcessors, we must include both:
-    // 1. BatchSpanProcessor to export spans to the trace exporter
-    // 2. InngestSpanProcessor to link Inngest function spans to trace context
     spanProcessors: [
       new BatchSpanProcessor(traceExporter),
-      new InngestSpanProcessor(inngest) as any,
     ],
     instrumentations: [
       getNodeAutoInstrumentations({
@@ -88,7 +74,7 @@ async function initTelemetry(): Promise<NodeSDK | null> {
   // Start the SDK - this will register our tracer provider globally
   sdk.start();
 
-  console.log('[telemetry] OpenTelemetry SDK started with InngestSpanProcessor');
+  console.log('[telemetry] OpenTelemetry SDK started');
 
   return sdk;
 }

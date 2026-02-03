@@ -6,7 +6,7 @@
  * - POST /api/langgraph/approve - Resume with approval decision
  * - GET /api/langgraph/state/:threadId - Get thread state for debugging/UI
  *
- * These routes are mounted under the main server when USE_LANGGRAPH=true.
+ * These routes are mounted under the main server.
  */
 
 import { Hono } from "hono";

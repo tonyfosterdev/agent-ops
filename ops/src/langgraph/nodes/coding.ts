@@ -27,6 +27,14 @@ import {
   isApprovalNeeded,
   executeShellCommand,
   type ShellExecuteInput,
+  writeFileRequestTool,
+  isWriteApprovalNeeded,
+  executeWriteFile,
+  type WriteFileInput,
+  dockerRestartRequestTool,
+  isDockerRestartApprovalNeeded,
+  executeDockerRestart,
+  type DockerRestartInput,
 } from "../tools";
 import { codingSystemPrompt } from "../../prompts/codingPrompt";
 
@@ -56,6 +64,8 @@ const tools = [
   searchCodeTool,
   completeTaskTool,
   shellCommandRequestTool, // Requires HITL approval
+  writeFileRequestTool, // Requires HITL approval
+  dockerRestartRequestTool, // Requires HITL approval
 ];
 
 /**
@@ -123,7 +133,7 @@ export async function codingAgentNode(
           stateUpdate.taskSummary = content.taskSummary;
         }
 
-        // Check for HITL approval request
+        // Check for HITL approval request (shell command)
         if (isApprovalNeeded(content)) {
           console.log(`[Coding] Shell command requires approval: ${content.command}`);
           stateUpdate.pendingApproval = {
@@ -134,6 +144,40 @@ export async function codingAgentNode(
               reason: content.reason,
               workingDirectory: content.workingDirectory,
               timeout: content.timeout,
+            },
+            reason: content.reason,
+            riskLevel: "high",
+            createdAt: new Date().toISOString(),
+          };
+        }
+
+        // Check for HITL approval request (write file)
+        if (isWriteApprovalNeeded(content)) {
+          console.log(`[Coding] Write file requires approval: ${content.path}`);
+          stateUpdate.pendingApproval = {
+            requestId: randomUUID(),
+            toolName: "write_file",
+            toolInput: {
+              path: content.path,
+              content: content.content,
+              reason: content.reason,
+              createDirectories: content.createDirectories,
+            },
+            reason: content.reason,
+            riskLevel: "medium",
+            createdAt: new Date().toISOString(),
+          };
+        }
+
+        // Check for HITL approval request (docker restart)
+        if (isDockerRestartApprovalNeeded(content)) {
+          console.log(`[Coding] Docker restart requires approval: ${content.service}`);
+          stateUpdate.pendingApproval = {
+            requestId: randomUUID(),
+            toolName: "docker_compose_restart",
+            toolInput: {
+              service: content.service,
+              reason: content.reason,
             },
             reason: content.reason,
             riskLevel: "high",
@@ -174,32 +218,58 @@ async function handleApprovalResult(
   }
 
   if (approvalResult.approved) {
-    console.log("[Coding] Approval granted, executing shell command...");
+    const toolName = lastPendingApproval?.toolName;
+    console.log(`[Coding] Approval granted, executing ${toolName}...`);
 
-    // Find the original command from the pending approval tracking
-    const toolInput = lastPendingApproval?.toolInput as ShellExecuteInput | undefined;
+    let resultMessage: string;
 
-    if (!toolInput?.command) {
-      console.error("[Coding] No pending command found to execute");
-      return {
-        messages: [
-          new AIMessage(
-            "Error: Approval received but no pending command found to execute."
-          ),
-        ],
-        currentAgent: "coding",
-        approvalResult: null,
-      };
+    if (toolName === "write_file") {
+      const toolInput = lastPendingApproval?.toolInput as WriteFileInput | undefined;
+      if (!toolInput?.path) {
+        console.error("[Coding] No pending write file input found");
+        return {
+          messages: [new AIMessage("Error: Approval received but no pending write file input found.")],
+          currentAgent: "coding",
+          approvalResult: null,
+        };
+      }
+      const result = await executeWriteFile(toolInput);
+      resultMessage = result.success
+        ? `File written successfully: ${result.path} (${result.size} bytes, ${result.created ? "created" : "overwritten"})`
+        : `File write failed: ${result.error}${result.hint ? `\nHint: ${result.hint}` : ""}`;
+      console.log(`[Coding] Write file execution: ${result.success ? "SUCCESS" : "FAILED"}`);
+    } else if (toolName === "docker_compose_restart") {
+      const toolInput = lastPendingApproval?.toolInput as DockerRestartInput | undefined;
+      if (!toolInput?.service) {
+        console.error("[Coding] No pending docker restart input found");
+        return {
+          messages: [new AIMessage("Error: Approval received but no pending docker restart input found.")],
+          currentAgent: "coding",
+          approvalResult: null,
+        };
+      }
+      const result = await executeDockerRestart(toolInput);
+      resultMessage = result.success
+        ? `Service ${result.service} restarted successfully (status: ${result.containerStatus})\n${result.output ? `\`\`\`\n${result.output}\n\`\`\`` : ""}`
+        : `Docker restart failed: ${result.error}${result.stderr ? `\nStderr: ${result.stderr}` : ""}`;
+      console.log(`[Coding] Docker restart execution: ${result.success ? "SUCCESS" : "FAILED"}`);
+    } else {
+      // Default: shell command execution
+      const toolInput = lastPendingApproval?.toolInput as ShellExecuteInput | undefined;
+      if (!toolInput?.command) {
+        console.error("[Coding] No pending command found to execute");
+        return {
+          messages: [new AIMessage("Error: Approval received but no pending command found to execute.")],
+          currentAgent: "coding",
+          approvalResult: null,
+        };
+      }
+      const result = await executeShellCommand(toolInput);
+      resultMessage = result.success
+        ? `Command executed successfully:\n\`\`\`\n${result.output || "(no output)"}\n\`\`\``
+        : `Command failed:\n${result.error}${result.stderr ? `\nStderr: ${result.stderr}` : ""}`;
+      console.log(`[Coding] Shell command execution: ${result.success ? "SUCCESS" : "FAILED"}`);
     }
-
-    // Execute the command
-    const result = await executeShellCommand(toolInput);
-
-    const resultMessage = result.success
-      ? `Command executed successfully:\n\`\`\`\n${result.output || "(no output)"}\n\`\`\``
-      : `Command failed:\n${result.error}${result.stderr ? `\nStderr: ${result.stderr}` : ""}`;
-
-    console.log(`[Coding] Shell command execution: ${result.success ? "SUCCESS" : "FAILED"}`);
 
     return {
       messages: [new AIMessage(resultMessage)],
@@ -236,7 +306,7 @@ function findLastPendingApprovalFromMessages(
   // Note: pendingApproval is cleared by HITL node, so we need to reconstruct
   // from the last tool message with approval_needed
 
-  // Search backwards through messages for the last shell_command_execute tool result
+  // Search backwards through messages for the last approval-needed tool result
   for (let i = state.messages.length - 1; i >= 0; i--) {
     const message = state.messages[i];
     if (message instanceof ToolMessage) {
@@ -248,13 +318,43 @@ function findLastPendingApprovalFromMessages(
 
         if (isApprovalNeeded(content)) {
           return {
-            requestId: randomUUID(), // Generate a new ID for tracking
+            requestId: randomUUID(),
             toolName: "shell_command_execute",
             toolInput: {
               command: content.command,
               reason: content.reason,
               workingDirectory: content.workingDirectory,
               timeout: content.timeout,
+            },
+            reason: content.reason,
+            riskLevel: "high",
+            createdAt: new Date().toISOString(),
+          };
+        }
+
+        if (isWriteApprovalNeeded(content)) {
+          return {
+            requestId: randomUUID(),
+            toolName: "write_file",
+            toolInput: {
+              path: content.path,
+              content: content.content,
+              reason: content.reason,
+              createDirectories: content.createDirectories,
+            },
+            reason: content.reason,
+            riskLevel: "medium",
+            createdAt: new Date().toISOString(),
+          };
+        }
+
+        if (isDockerRestartApprovalNeeded(content)) {
+          return {
+            requestId: randomUUID(),
+            toolName: "docker_compose_restart",
+            toolInput: {
+              service: content.service,
+              reason: content.reason,
             },
             reason: content.reason,
             riskLevel: "high",

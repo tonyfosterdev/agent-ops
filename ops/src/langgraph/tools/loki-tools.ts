@@ -2,7 +2,7 @@
  * LangGraph-compatible Loki log query tools.
  *
  * These tools allow agents to query logs from Grafana Loki.
- * Adapted from the Inngest AgentKit tools for use with LangGraph.
+ * Provides Loki query, labels, and label values tools for LangGraph agents.
  */
 
 import { tool } from "@langchain/core/tools";

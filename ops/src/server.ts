@@ -2,25 +2,19 @@
  * Agent Server for AgentOps.
  *
  * Provides HTTP endpoints for:
- * - AgentKit network execution via Inngest
+ * - LangGraph chat with SSE streaming
  * - Thread management for conversation persistence
- * - Real-time subscription tokens for useAgents hook
- * - HITL tool approval resolution
+ * - HITL tool approval via LangGraph
  * - Health checks for container orchestration
  *
  * ## Endpoints
  *
- * ### AgentKit
- * - POST /api/inngest - Inngest function handler (managed by serve())
- *
- * ### Chat (useAgents transport)
- * - POST /api/chat - Send message to trigger agent execution
- *
- * ### Real-time Streaming
- * - POST /api/realtime/token - Get subscription token for WebSocket streaming
+ * ### Chat
+ * - POST /api/chat - Send message (forwards to LangGraph SSE endpoint)
+ * - POST /api/langgraph/chat - Direct LangGraph chat endpoint
  *
  * ### HITL Approval
- * - POST /api/approve-tool - Approve or deny tool execution
+ * - POST /api/langgraph/approve - Approve or deny tool execution
  *
  * ### Thread Management
  * - POST /api/threads - Create a new conversation thread
@@ -32,32 +26,15 @@
  *
  * ### Operations
  * - GET /api/health - Health check endpoint
- *
- * ## Inngest Integration
- *
- * The server registers Inngest functions via the serve() handler which:
- * - Exposes the /api/inngest endpoint for the Inngest dev server
- * - Handles function invocation and step execution
- * - Manages event ingestion
  */
 
 import { Hono } from 'hono';
 import { serve as serveHono } from '@hono/node-server';
-import { serve as serveInngest } from 'inngest/hono';
 import { cors } from 'hono/cors';
-import { getSubscriptionToken } from '@inngest/realtime';
-import { inngest } from './inngest';
-import { inngestFunctions, userChannel, AGENT_STREAM_TOPIC } from './inngest/index';
 import { historyAdapter } from './db/index';
 import { ensureSchema } from './db/postgres';
 import { config, validateConfig } from './config';
 import { langgraphApp, cleanupLangGraph } from './langgraph/server';
-
-/**
- * Feature flag for LangGraph implementation.
- * When enabled, /api/chat forwards to LangGraph SSE endpoint.
- */
-const USE_LANGGRAPH = process.env.USE_LANGGRAPH === 'true';
 
 /**
  * Input Validation Helpers
@@ -66,25 +43,8 @@ const USE_LANGGRAPH = process.env.USE_LANGGRAPH === 'true';
 // UUID v4 regex pattern
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-// Maximum message length (64KB)
-const MAX_MESSAGE_LENGTH = 65536;
-
 function isValidUUID(value: string): boolean {
   return typeof value === 'string' && UUID_REGEX.test(value);
-}
-
-function isValidMessage(value: string): { valid: boolean; reason?: string } {
-  if (typeof value !== 'string') {
-    return { valid: false, reason: 'message must be a string' };
-  }
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    return { valid: false, reason: 'message cannot be empty' };
-  }
-  if (value.length > MAX_MESSAGE_LENGTH) {
-    return { valid: false, reason: `message exceeds maximum length of ${MAX_MESSAGE_LENGTH} characters` };
-  }
-  return { valid: true };
 }
 
 const app = new Hono();
@@ -108,230 +68,36 @@ app.get('/api/health', (c) =>
     status: 'ok',
     service: 'agent-server',
     timestamp: new Date().toISOString(),
-    langgraph: USE_LANGGRAPH,
   })
 );
 
 // Mount LangGraph routes
-// These are always available at /api/langgraph/* for direct access
+// These are available at /api/langgraph/* for direct access
 app.route('/', langgraphApp);
 
-// Inngest serve handler - handles function execution
-app.on(['GET', 'POST', 'PUT'], '/api/inngest', (c) => {
-  const handler = serveInngest({
-    client: inngest,
-    functions: inngestFunctions,
-  });
-
-  return handler(c);
-});
-
 /**
- * Chat endpoint for useAgents hook.
+ * Chat endpoint - forwards to LangGraph SSE endpoint.
  *
- * When USE_LANGGRAPH=true, forwards to LangGraph SSE endpoint.
- * Otherwise, sends 'agent/chat.requested' event to Inngest for durable execution.
- *
- * Request body (from useAgents):
+ * Request body:
  * - userMessage: { id, content, role } - The user's message
  * - threadId: Optional thread ID for conversation continuity
  * - userId: User identifier for channel scoping
- * - channelKey: Optional channel key override
- * - history: Optional conversation history
  *
- * Response:
- * - If USE_LANGGRAPH: SSE stream of events
- * - Otherwise: { success: true, threadId: string }
+ * Response: SSE stream of events
  */
 app.post('/api/chat', async (c) => {
-  // Forward to LangGraph if feature flag is enabled
-  if (USE_LANGGRAPH) {
-    console.log('[Server] Forwarding /api/chat to LangGraph');
-    // Forward to LangGraph endpoint using Hono's internal routing
-    const url = new URL(c.req.url);
-    url.pathname = '/api/langgraph/chat';
-    const body = await c.req.json();
-    const headers = new Headers(c.req.raw.headers);
-    headers.set('Content-Type', 'application/json');
-    const forwardRequest = new Request(url.toString(), {
-      method: 'POST',
-      body: JSON.stringify(body),
-      headers,
-    });
-    return langgraphApp.fetch(forwardRequest);
-  }
-
-  // Existing Inngest implementation
-  try {
-    const body = await c.req.json();
-    const { userMessage, threadId: clientThreadId, userId, channelKey, history } = body as {
-      userMessage: { id: string; content: string; role: 'user' };
-      threadId?: string;
-      userId: string;
-      channelKey?: string;
-      history?: Array<{ role: string; content: string }>;
-    };
-
-    // Validate userMessage
-    if (!userMessage || !userMessage.content) {
-      return c.json({ error: 'userMessage with content is required' }, 400);
-    }
-    const messageValidation = isValidMessage(userMessage.content);
-    if (!messageValidation.valid) {
-      return c.json({ error: messageValidation.reason }, 400);
-    }
-
-    // Validate userId
-    if (!userId) {
-      return c.json({ error: 'userId is required' }, 400);
-    }
-
-    // Validate threadId if provided
-    if (clientThreadId && !isValidUUID(clientThreadId)) {
-      return c.json({ error: 'threadId must be a valid UUID' }, 400);
-    }
-
-    // Create threadId synchronously if not provided
-    // This ensures the client gets the actual threadId immediately for subsequent messages
-    let threadId = clientThreadId;
-    if (!threadId) {
-      threadId = await historyAdapter.createThread(userId);
-    }
-
-    // Send event to Inngest for durable execution
-    await inngest.send({
-      name: 'agent/chat.requested',
-      data: {
-        threadId,
-        userMessage,
-        userId,
-        channelKey: channelKey || userId,
-        history,
-      },
-    });
-
-    return c.json({
-      success: true,
-      threadId, // Always return the actual threadId
-    });
-  } catch (error) {
-    console.error('Failed to send chat event:', error);
-    return c.json({ error: 'Failed to send chat event' }, 500);
-  }
-});
-
-/**
- * Get subscription token for real-time streaming.
- *
- * The useAgents hook calls this to get a WebSocket token for receiving
- * streaming events from the agent.
- *
- * Request body:
- * - userId: User identifier for channel scoping
- * - channelKey: Optional channel key override
- *
- * Response:
- * - token: Subscription token for WebSocket connection
- */
-app.post('/api/realtime/token', async (c) => {
-  try {
-    const body = await c.req.json();
-    const { userId, channelKey } = body as {
-      userId: string;
-      channelKey?: string;
-    };
-
-    if (!userId) {
-      return c.json({ error: 'userId is required' }, 400);
-    }
-
-    const subscriptionKey = channelKey || userId;
-
-    // Generate subscription token for the user's channel
-    const token = await getSubscriptionToken(inngest, {
-      channel: userChannel(subscriptionKey),
-      topics: [AGENT_STREAM_TOPIC],
-    });
-
-    return c.json(token);
-  } catch (error) {
-    console.error('Failed to generate subscription token:', error);
-    return c.json({ error: 'Failed to generate subscription token' }, 500);
-  }
-});
-
-/**
- * HITL tool approval endpoint.
- *
- * Resolves pending tool approvals by sending the approval event to Inngest.
- * The waitForEvent in the tool handler will receive this and continue execution.
- *
- * Request body:
- * - toolCallId: ID of the tool call to approve/deny
- * - resolution: 'approved' | 'denied'
- * - reason: Optional feedback for denial
- * - userId: User identifier for authorization
- *
- * Response:
- * - success: true if event was sent
- */
-app.post('/api/approve-tool', async (c) => {
-  try {
-    const body = await c.req.json();
-    // Support both formats:
-    // - @inngest/use-agent format: { action: 'approve'|'deny', toolCallId, threadId, reason }
-    // - Legacy format: { resolution: 'approved'|'denied', toolCallId, userId, reason }
-    const { toolCallId, action, resolution, reason, userId, threadId } = body as {
-      toolCallId: string;
-      action?: 'approve' | 'deny';
-      resolution?: 'approved' | 'denied';
-      reason?: string;
-      userId?: string;
-      threadId?: string;
-    };
-
-    if (!toolCallId) {
-      return c.json({ error: 'toolCallId is required' }, 400);
-    }
-    if (!isValidUUID(toolCallId)) {
-      return c.json({ error: 'toolCallId must be a valid UUID' }, 400);
-    }
-
-    // Determine approval status from either action or resolution field
-    let approved: boolean;
-    if (action) {
-      // @inngest/use-agent format
-      if (!['approve', 'deny'].includes(action)) {
-        return c.json({ error: 'action must be "approve" or "deny"' }, 400);
-      }
-      approved = action === 'approve';
-    } else if (resolution) {
-      // Legacy format
-      if (!['approved', 'denied'].includes(resolution)) {
-        return c.json({ error: 'resolution must be "approved" or "denied"' }, 400);
-      }
-      approved = resolution === 'approved';
-    } else {
-      return c.json({ error: 'Either action or resolution is required' }, 400);
-    }
-
-    // Send approval event to Inngest
-    await inngest.send({
-      name: 'agentops/tool.approval',
-      data: {
-        toolCallId,
-        approved,
-        feedback: reason,
-        threadId,
-        userId: userId || 'anonymous',
-      },
-    });
-
-    return c.json({ success: true });
-  } catch (error) {
-    console.error('Failed to send approval event:', error);
-    return c.json({ error: 'Failed to send approval event' }, 500);
-  }
+  console.log('[Server] Forwarding /api/chat to LangGraph');
+  const url = new URL(c.req.url);
+  url.pathname = '/api/langgraph/chat';
+  const body = await c.req.json();
+  const headers = new Headers(c.req.raw.headers);
+  headers.set('Content-Type', 'application/json');
+  const forwardRequest = new Request(url.toString(), {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers,
+  });
+  return langgraphApp.fetch(forwardRequest);
 });
 
 // Thread Management Endpoints
@@ -469,23 +235,15 @@ async function startServer() {
 
     console.log(`Agent server starting on ${host}:${port}`);
     console.log(`  Health check: http://localhost:${port}/api/health`);
-    console.log(`  Inngest endpoint: http://localhost:${port}/api/inngest`);
     console.log(`  Chat endpoint: http://localhost:${port}/api/chat`);
-    console.log(`  Realtime token: http://localhost:${port}/api/realtime/token`);
-    console.log(`  Approve tool: http://localhost:${port}/api/approve-tool`);
-    if (USE_LANGGRAPH) {
-      console.log(`  LangGraph chat: http://localhost:${port}/api/langgraph/chat`);
-      console.log(`  LangGraph approve: http://localhost:${port}/api/langgraph/approve`);
-      console.log(`  LangGraph state: http://localhost:${port}/api/langgraph/state/:threadId`);
-      console.log(`  [INFO] USE_LANGGRAPH=true: /api/chat forwards to LangGraph`);
-    }
+    console.log(`  LangGraph chat: http://localhost:${port}/api/langgraph/chat`);
+    console.log(`  LangGraph approve: http://localhost:${port}/api/langgraph/approve`);
+    console.log(`  LangGraph state: http://localhost:${port}/api/langgraph/state/:threadId`);
 
     // Handle graceful shutdown
     const shutdown = async () => {
       console.log('\nShutting down...');
-      if (USE_LANGGRAPH) {
-        await cleanupLangGraph();
-      }
+      await cleanupLangGraph();
       process.exit(0);
     };
     process.on('SIGINT', shutdown);
