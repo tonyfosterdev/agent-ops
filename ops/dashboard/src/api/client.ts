@@ -5,7 +5,6 @@
  * - Thread management (create, list, get messages)
  * - Chat message sending
  * - Tool approval/rejection
- * - Real-time subscription tokens
  */
 
 /**
@@ -13,7 +12,6 @@
  */
 interface RuntimeConfig {
   apiUrl: string;
-  inngestDevUrl: string;
 }
 
 /**
@@ -28,7 +26,6 @@ function getConfig(): RuntimeConfig {
 
   return {
     apiUrl: windowConfig?.apiUrl ?? '/api',
-    inngestDevUrl: windowConfig?.inngestDevUrl ?? 'http://localhost:8288',
   };
 }
 
@@ -47,7 +44,7 @@ export interface Thread {
 }
 
 /**
- * Message content part types based on Inngest AgentKit message format.
+ * Message content part types.
  */
 export type MessagePart =
   | { type: 'text'; content: string }
@@ -184,13 +181,9 @@ export async function getMessages(
 /**
  * Send a chat message to trigger agent processing.
  *
- * The message is sent as an Inngest event which triggers durable
- * agent execution. Poll for updates using getMessages().
- *
  * @param threadId - Thread UUID
  * @param message - User's message
  * @param userId - Optional user identifier
- * @returns Event IDs from Inngest
  */
 export async function sendMessage(
   threadId: string,
@@ -209,7 +202,7 @@ export async function sendMessage(
  * Used to respond to HITL (Human-in-the-Loop) approval requests
  * for dangerous tool executions.
  *
- * @param runId - Inngest run ID for correlation
+ * @param runId - Run ID for correlation
  * @param toolCallId - ID of the tool call
  * @param approved - Whether the tool execution is approved
  * @param threadId - Thread UUID for authorization
@@ -239,11 +232,4 @@ export async function healthCheck(): Promise<{
   timestamp: string;
 }> {
   return apiFetch('/health');
-}
-
-/**
- * Export the Inngest Dev URL for direct event posting if needed.
- */
-export function getInngestDevUrl(): string {
-  return config.inngestDevUrl;
 }

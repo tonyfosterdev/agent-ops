@@ -63,7 +63,7 @@
  * ## Deduplication
  *
  * Messages are deduplicated by SHA-256 checksum of (role + content). This prevents
- * duplicate inserts when Inngest retries a step after a transient failure. The
+ * duplicate inserts when a step is retried after a transient failure. The
  * checksum is truncated to 32 hex chars (128 bits) which is sufficient for the
  * expected message volume.
  *

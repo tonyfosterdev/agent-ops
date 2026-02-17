@@ -2,6 +2,14 @@
 -- Creates tables for conversation persistence following AgentKit starter patterns.
 -- This schema is designed for the dedicated agent-db PostgreSQL instance.
 
+-- LangGraph Checkpointer Schema
+-- The PostgresSaver checkpointer will create its own tables in this schema
+-- using checkpointer.setup(). We just need to create the schema itself.
+CREATE SCHEMA IF NOT EXISTS langgraph;
+GRANT ALL ON SCHEMA langgraph TO opsuser;
+GRANT ALL ON ALL TABLES IN SCHEMA langgraph TO opsuser;
+ALTER DEFAULT PRIVILEGES IN SCHEMA langgraph GRANT ALL ON TABLES TO opsuser;
+
 -- Thread table stores conversation threads
 CREATE TABLE IF NOT EXISTS agent_threads (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

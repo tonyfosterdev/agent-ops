@@ -4,11 +4,12 @@
 
 This repository demonstrates a **durable ops agent framework** with human-in-the-loop approval, using a distributed bookstore application as a test environment.
 
-**Agent Framework Features**:
-- Human-in-the-Loop (HITL) - Dangerous operations pause for human approval
-- Event Sourcing - All agent state derived from append-only journal for crash recovery
-- Multi-agent Orchestration - Route tasks to specialized agents based on capabilities
-- Real-time Dashboard - Watch agent progress and approve actions via web UI
+**Agent Framework Features** (powered by LangGraph):
+- Human-in-the-Loop (HITL) - Dangerous operations pause for human approval via `interrupt()`
+- Durability - PostgreSQL checkpointer for crash recovery and state persistence
+- Multi-agent Orchestration - Router, log-analyzer, and coding agents via StateGraph
+- Real-time Dashboard - SSE streaming with HITL approval UI
+- OpenTelemetry - Distributed tracing via custom callback handler
 
 **Bookstore Test Application**:
 - Book catalog management
@@ -155,10 +156,39 @@ npm run dev:server       # Run agent server (port 3200)
 npm run dev:dashboard    # Run dashboard (port 3001)
 ```
 
-Key packages:
-- `ops/packages/agent-server/` - Hono HTTP server + agents
-- `ops/packages/dashboard/` - React dashboard with approval UI
-- `ops/packages/shared/` - Common types and utilities
+Key directories:
+- `ops/src/` - Hono HTTP server + LangGraph agents
+- `ops/src/langgraph/` - LangGraph graph, nodes, tools, streaming
+- `ops/dashboard/` - React dashboard with SSE streaming and HITL approval UI
+
+### LangGraph Testing
+
+The LangGraph implementation lives in `ops/src/langgraph/`. To run tests:
+
+```bash
+# Basic test (validates TypeScript, routing logic, loop detection)
+cd ops
+source ../.env  # Load ANTHROPIC_API_KEY
+npm run test:langgraph
+
+# Full test with live Loki (requires Docker stack running)
+./scripts/start.sh --build -d   # Start stack first
+cd ops
+source ../.env
+export LOKI_URL=http://localhost:3100  # Use localhost, not Docker internal URL
+npm run test:langgraph
+```
+
+Expected output with live Loki:
+```
+taskSummary: {"summary":"Identified 3 available services in logs: store-api, warehouse-alpha, and warehouse-beta","success":true}
+```
+
+Key files:
+- `ops/src/langgraph/graph.ts` - StateGraph assembly
+- `ops/src/langgraph/nodes/` - Router, log-analyzer, coding agents
+- `ops/src/langgraph/tools/` - LangChain-compatible tool wrappers
+- `ops/src/langgraph/test-harness.ts` - Test script
 
 ### Docker Commands
 
@@ -583,6 +613,7 @@ Before committing changes, verify:
 - [ ] Inventory reconciliation works
 - [ ] Health checks update warehouse status
 - [ ] Logs appear in Grafana
+- [ ] LangGraph tests pass: `cd ops && npm run test:langgraph` (with LOKI_URL=http://localhost:3100)
 
 ## Useful Resources
 

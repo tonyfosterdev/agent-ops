@@ -15,10 +15,9 @@
  *
  * ```tsx
  * <ToolApproval
- *   tool={{ id: 'abc', name: 'shell_command_execute', args: { command: 'rm -rf /' } }}
- *   runId="inngest-run-123"
- *   onApprove={() => submitApproval(runId, toolId, true)}
- *   onDeny={(reason) => submitApproval(runId, toolId, false, reason)}
+ *   tool={{ id: 'abc', name: 'shell_command_execute', args: { command: 'ls -la' } }}
+ *   onApprove={() => handleApprove()}
+ *   onDeny={(reason) => handleDeny(reason)}
  * />
  * ```
  */
@@ -124,6 +123,7 @@ export function ToolApproval({
 
   return (
     <div
+      data-testid="tool-approval"
       className={`${colors.bg} ${colors.border} border rounded-lg p-4 my-4 shadow-sm`}
     >
       {/* Header */}
