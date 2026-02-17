@@ -2,14 +2,22 @@
  * App Component - Root component for AgentOps Dashboard.
  *
  * Sets up the application with:
- * - AgentProvider for useAgents hook configuration
+ * - AgentProvider for useAgents hook configuration (legacy)
+ * - LangGraph streaming mode (when VITE_USE_LANGGRAPH=true)
  * - Health check for server connectivity
  * - Theme provider with dark mode support
  * - Chat interface
  *
  * ## Architecture
  *
- * The dashboard uses @inngest/use-agent for communication:
+ * The dashboard supports two modes:
+ *
+ * **LangGraph Mode** (VITE_USE_LANGGRAPH=true):
+ * - LangGraphChat: Chat interface using useLangGraphStream hook
+ * - Direct SSE streaming from /api/langgraph/chat
+ * - HITL approval via /api/langgraph/approve
+ *
+ * **Legacy Mode** (default):
  * - AgentProvider: Configures userId and baseUrl for the hook
  * - Chat.tsx: Main chat interface using useAgents
  * - MessageList.tsx: Message rendering with ConversationMessage types
@@ -25,7 +33,14 @@
 import { useState, useEffect, createContext, useContext } from 'react';
 import { AgentProvider } from '@inngest/use-agent';
 import { Chat } from '@/components/Chat';
+import { LangGraphChat } from '@/components/LangGraphChat';
 import { healthCheck } from '@/api/client';
+
+/**
+ * Feature flag for LangGraph mode.
+ * Set VITE_USE_LANGGRAPH=true in .env or environment to enable.
+ */
+const USE_LANGGRAPH = import.meta.env.VITE_USE_LANGGRAPH === 'true';
 
 // Theme context
 type Theme = 'light' | 'dark';
@@ -214,6 +229,23 @@ function App() {
     return <ConnectionError onRetry={checkConnection} />;
   }
 
+  // LangGraph mode - use direct SSE streaming
+  if (USE_LANGGRAPH) {
+    return (
+      <ThemeProvider>
+        <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+          {/* Status bar */}
+          <div className="fixed bottom-4 right-4 bg-white dark:bg-gray-800 rounded-lg shadow-lg px-3 py-2 z-50">
+            <ServerStatus status={serverStatus} />
+          </div>
+
+          <LangGraphChat userId={userId} />
+        </div>
+      </ThemeProvider>
+    );
+  }
+
+  // Legacy mode - use @inngest/use-agent
   return (
     <ThemeProvider>
       <AgentProvider
