@@ -13,7 +13,9 @@
     "test:langgraph": "tsx src/langgraph/test-harness.ts",
     "test:durability": "tsx src/langgraph/test-durability.ts",
     "test:hitl": "tsx src/langgraph/test-hitl.ts",
-    "test:streaming": "tsx src/langgraph/test-streaming.ts"
+    "test:streaming": "tsx src/langgraph/test-streaming.ts",
+    "test:integration": "tsx src/langgraph/integration-tests.ts",
+    "test:crash-recovery": "tsx src/langgraph/test-crash-recovery.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",

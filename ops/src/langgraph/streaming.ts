@@ -19,6 +19,11 @@
 import { createAgentGraph } from "./graph";
 import { HumanMessage, AIMessage, ToolMessage, BaseMessage } from "@langchain/core/messages";
 import { randomUUID } from "crypto";
+import { trace, context, SpanStatusCode, type Span } from "@opentelemetry/api";
+import { OTelCallbackHandler } from "./otel-callback";
+import { syncToHistory, ensureThread } from "./history-sync";
+
+const tracer = trace.getTracer("langgraph");
 
 /**
  * Stream event structure for SSE.
@@ -147,22 +152,57 @@ export async function* streamAgentResponse(
   const runId = randomUUID();
   let sequenceNumber = 0;
   let previousAgent: string | null = null;
+  let eventCount = 0;
+
+  // Create callback handler for LangChain-level tracing (LLM, tool, chain spans)
+  const otelCallback = new OTelCallbackHandler(threadId, userId);
 
   const config = {
     configurable: { thread_id: threadId },
     streamMode: "updates" as const,
+    callbacks: [otelCallback],
   };
 
   /**
    * Helper to emit a stream event.
    */
-  const emit = (event: string, data: unknown): StreamEvent => ({
-    event,
-    data,
-    timestamp: Date.now(),
-    sequenceNumber: sequenceNumber++,
-    id: randomUUID(),
+  const emit = (event: string, data: unknown): StreamEvent => {
+    eventCount++;
+    return {
+      event,
+      data,
+      timestamp: Date.now(),
+      sequenceNumber: sequenceNumber++,
+      id: randomUUID(),
+    };
+  };
+
+  // Start the top-level run span
+  const runSpan = tracer.startSpan("langgraph.run", {
+    attributes: {
+      "langgraph.thread_id": threadId,
+      "langgraph.user_id": userId,
+      "langgraph.run_id": runId,
+    },
   });
+  const runCtx = trace.setSpan(context.active(), runSpan);
+
+  // Track current node span for approximate node execution duration
+  let currentNodeSpan: Span | null = null;
+
+  /**
+   * End the current node span if one is active.
+   */
+  const endCurrentNodeSpan = (): void => {
+    if (currentNodeSpan) {
+      currentNodeSpan.setStatus({ code: SpanStatusCode.OK });
+      currentNodeSpan.end();
+      currentNodeSpan = null;
+    }
+  };
+
+  // Ensure thread exists in historyAdapter for REST API access
+  await ensureThread(threadId, userId);
 
   // Emit run.started
   yield emit("run.started", {
@@ -170,6 +210,9 @@ export async function* streamAgentResponse(
     threadId,
     userId,
   } satisfies RunStartedData);
+
+  // Track messages for history sync
+  const collectedMessages: BaseMessage[] = [new HumanMessage(userMessage)];
 
   try {
     const stream = await graph.stream(
@@ -187,6 +230,20 @@ export async function* streamAgentResponse(
       for (const [nodeName, output] of Object.entries(update)) {
         const nodeOutput = output as Record<string, unknown>;
 
+        // End previous node span, start a new one for this node
+        endCurrentNodeSpan();
+        const outputKeys = Object.keys(nodeOutput).join(",");
+        currentNodeSpan = tracer.startSpan(
+          `langgraph.node.${nodeName}`,
+          {
+            attributes: {
+              "langgraph.node.name": nodeName,
+              "langgraph.node.output_keys": outputKeys,
+            },
+          },
+          runCtx
+        );
+
         // Detect agent switch
         if (nodeOutput.currentAgent && nodeOutput.currentAgent !== previousAgent) {
           yield emit("agent.switched", {
@@ -199,6 +256,9 @@ export async function* streamAgentResponse(
 
         // Emit complete messages (not deltas)
         if (nodeOutput.messages && Array.isArray(nodeOutput.messages)) {
+          // Collect messages for history sync
+          collectedMessages.push(...(nodeOutput.messages as BaseMessage[]));
+
           for (const msg of nodeOutput.messages as BaseMessage[]) {
             if (isAIMessage(msg)) {
               // Check if this is a tool call message
@@ -248,6 +308,14 @@ export async function* streamAgentResponse(
             reason: string;
             riskLevel: string;
           };
+
+          // Record HITL request as span event on the run span
+          runSpan.addEvent("hitl.requested", {
+            "langgraph.hitl.tool_name": pending.toolName,
+            "langgraph.hitl.risk_level": pending.riskLevel,
+            "langgraph.hitl.request_id": pending.requestId,
+          });
+
           yield emit("hitl.requested", {
             requestId: pending.requestId,
             runId,
@@ -266,6 +334,12 @@ export async function* streamAgentResponse(
             approved: boolean;
             feedback?: string;
           };
+
+          // Record HITL resolution as span event on the run span
+          runSpan.addEvent("hitl.resolved", {
+            "langgraph.hitl.approved": result.approved,
+          });
+
           yield emit("hitl.resolved", {
             runId,
             threadId,
@@ -276,6 +350,34 @@ export async function* streamAgentResponse(
       }
     }
 
+    // End final node span
+    endCurrentNodeSpan();
+
+    // Sync messages to history adapter for REST API access
+    // This enables dashboard thread listing and message viewing
+    try {
+      const syncResult = await syncToHistory(threadId, userId, collectedMessages);
+      runSpan.setAttributes({
+        "langgraph.history_sync.synced": syncResult.synced,
+        "langgraph.history_sync.skipped": syncResult.skipped,
+      });
+    } catch (syncError) {
+      // Log but don't fail the run if history sync fails
+      console.warn("[LangGraph] History sync failed:", syncError);
+      runSpan.addEvent("history_sync_failed", {
+        error: syncError instanceof Error ? syncError.message : String(syncError),
+      });
+    }
+
+    // Set completion attributes on run span
+    runSpan.setAttributes({
+      "langgraph.event_count": eventCount,
+      "langgraph.final_agent": previousAgent || "none",
+    });
+    runSpan.setStatus({ code: SpanStatusCode.OK });
+    runSpan.end();
+    otelCallback.flush();
+
     yield emit("run.completed", {
       runId,
       threadId,
@@ -283,6 +385,20 @@ export async function* streamAgentResponse(
     } satisfies RunCompletedData);
   } catch (error: unknown) {
     const err = error as Error;
+
+    // End any active node span
+    endCurrentNodeSpan();
+
+    // Record error on run span
+    runSpan.setAttributes({
+      "langgraph.event_count": eventCount,
+      "langgraph.final_agent": previousAgent || "none",
+    });
+    runSpan.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+    runSpan.recordException(err);
+    runSpan.end();
+    otelCallback.flush();
+
     yield emit("run.failed", {
       runId,
       threadId,

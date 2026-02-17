@@ -105,7 +105,7 @@ async function testApprovalExecutes(graph: AgentGraph): Promise<boolean> {
       {
         messages: [
           new HumanMessage(
-            "Run 'echo Hello HITL Test' to verify the shell execute works."
+            "Execute the shell command 'echo Hello HITL Test' for me. This is a coding task that requires shell access."
           ),
         ],
         threadId,

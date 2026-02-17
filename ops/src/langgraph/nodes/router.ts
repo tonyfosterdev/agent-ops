@@ -11,8 +11,11 @@
 
 import { ChatAnthropic } from "@langchain/anthropic";
 import { z } from "zod";
+import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { AgentStateType } from "../state";
 import { ROUTER_SYSTEM_PROMPT } from "../../prompts/routerPrompt";
+
+const tracer = trace.getTracer("langgraph");
 
 /**
  * Lazy-initialized model for routing decisions.
@@ -94,104 +97,168 @@ function extractUserInput(state: AgentStateType): string {
 export async function routerNode(
   state: AgentStateType
 ): Promise<Partial<AgentStateType>> {
-  // Priority 1: Check if task is already complete
-  if (state.complete) {
-    console.log("[Router] Task already complete, routing to end");
-    return { currentAgent: END_MARKER };
-  }
-
-  // Priority 2: Loop detection - prevent infinite loops
-  if (state.iterWithoutProgress >= MAX_ITERATIONS_WITHOUT_PROGRESS) {
-    console.log(
-      `[Router] Loop detected (${state.iterWithoutProgress} iterations without progress), forcing completion`
-    );
-    return {
-      complete: true,
-      completionType: "forced_loop_detection",
-      currentAgent: END_MARKER,
-      taskSummary: {
-        summary: "Task ended due to loop detection - no progress after multiple iterations",
-        success: false,
-      },
-    };
-  }
-
-  // Priority 3: Sticky behavior - keep current agent if already running
-  // This prevents unnecessary agent switching mid-task
-  if (state.currentAgent && state.messages.length > 1) {
-    console.log(
-      `[Router] Keeping current agent: ${state.currentAgent} (sticky behavior)`
-    );
-    return {
-      iterWithoutProgress: state.iterWithoutProgress + 1,
-    };
-  }
-
-  // Priority 4: LLM classification for initial routing
   const userInput = extractUserInput(state);
 
-  if (!userInput) {
-    console.log("[Router] No user input, defaulting to log-analyzer");
-    return {
-      currentAgent: "log-analyzer",
-      iterWithoutProgress: state.iterWithoutProgress + 1,
-    };
-  }
+  return tracer.startActiveSpan(
+    "langgraph.router.classify",
+    {
+      attributes: {
+        "langgraph.router.input_length": userInput.length,
+        "langgraph.router.has_history": state.messages.length > 1,
+      },
+    },
+    async (span): Promise<Partial<AgentStateType>> => {
+      // Priority 1: Check if task is already complete
+      if (state.complete) {
+        console.log("[Router] Task already complete, routing to end");
+        span.setAttributes({
+          "langgraph.router.selected_agent": END_MARKER,
+          "langgraph.router.method": "completion",
+          "langgraph.router.reason": "task_already_complete",
+        });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
+        return { currentAgent: END_MARKER };
+      }
 
-  try {
-    console.log("[Router] Classifying user intent with LLM...");
+      // Priority 2: Loop detection - prevent infinite loops
+      if (state.iterWithoutProgress >= MAX_ITERATIONS_WITHOUT_PROGRESS) {
+        console.log(
+          `[Router] Loop detected (${state.iterWithoutProgress} iterations without progress), forcing completion`
+        );
+        span.setAttributes({
+          "langgraph.router.selected_agent": END_MARKER,
+          "langgraph.router.method": "loop_detection",
+          "langgraph.router.reason": `loop_detected_after_${state.iterWithoutProgress}_iterations`,
+        });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
+        return {
+          complete: true,
+          completionType: "forced_loop_detection",
+          currentAgent: END_MARKER,
+          taskSummary: {
+            summary: "Task ended due to loop detection - no progress after multiple iterations",
+            success: false,
+          },
+        };
+      }
 
-    const response = await getRouterModel().invoke([
-      { role: "system", content: ROUTER_SYSTEM_PROMPT },
-      { role: "user", content: userInput },
-    ]);
+      // Priority 3: Sticky behavior - keep current agent if already running
+      // This prevents unnecessary agent switching mid-task
+      if (state.currentAgent && state.messages.length > 1) {
+        console.log(
+          `[Router] Keeping current agent: ${state.currentAgent} (sticky behavior)`
+        );
+        span.setAttributes({
+          "langgraph.router.selected_agent": state.currentAgent,
+          "langgraph.router.method": "sticky",
+          "langgraph.router.reason": "continuing_current_agent",
+        });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
+        return {
+          iterWithoutProgress: state.iterWithoutProgress + 1,
+        };
+      }
 
-    // Extract the text content from the response
-    const responseText =
-      typeof response.content === "string"
-        ? response.content
-        : Array.isArray(response.content)
-          ? response.content
-              .filter((block): block is { type: "text"; text: string } =>
-                typeof block === "object" && block !== null && block.type === "text"
-              )
-              .map((block) => block.text)
-              .join("")
-          : JSON.stringify(response.content);
+      // Priority 4: LLM classification for initial routing
+      if (!userInput) {
+        console.log("[Router] No user input, defaulting to log-analyzer");
+        span.setAttributes({
+          "langgraph.router.selected_agent": "log-analyzer",
+          "langgraph.router.method": "llm",
+          "langgraph.router.reason": "no_user_input_default",
+        });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
+        return {
+          currentAgent: "log-analyzer",
+          iterWithoutProgress: state.iterWithoutProgress + 1,
+        };
+      }
 
-    // Try to parse the JSON response
-    const parsed = routingSchema.parse(JSON.parse(responseText));
+      try {
+        console.log("[Router] Classifying user intent with LLM...");
 
-    console.log(
-      `[Router] Classification: ${parsed.agent} (confidence: ${parsed.confidence}, reason: ${parsed.reason})`
-    );
+        const response = await getRouterModel().invoke([
+          { role: "system", content: ROUTER_SYSTEM_PROMPT },
+          { role: "user", content: userInput },
+        ]);
 
-    // If confidence is too low, default to safer agent
-    if (parsed.confidence < CONFIDENCE_THRESHOLD) {
-      console.log(
-        `[Router] Low confidence (${parsed.confidence} < ${CONFIDENCE_THRESHOLD}), defaulting to log-analyzer`
-      );
-      return {
-        currentAgent: "log-analyzer",
-        iterWithoutProgress: state.iterWithoutProgress + 1,
-      };
+        // Extract the text content from the response
+        const responseText =
+          typeof response.content === "string"
+            ? response.content
+            : Array.isArray(response.content)
+              ? response.content
+                  .filter((block): block is { type: "text"; text: string } =>
+                    typeof block === "object" && block !== null && block.type === "text"
+                  )
+                  .map((block) => block.text)
+                  .join("")
+              : JSON.stringify(response.content);
+
+        // Try to parse the JSON response
+        const parsed = routingSchema.parse(JSON.parse(responseText));
+
+        console.log(
+          `[Router] Classification: ${parsed.agent} (confidence: ${parsed.confidence}, reason: ${parsed.reason})`
+        );
+
+        // If confidence is too low, default to safer agent
+        if (parsed.confidence < CONFIDENCE_THRESHOLD) {
+          console.log(
+            `[Router] Low confidence (${parsed.confidence} < ${CONFIDENCE_THRESHOLD}), defaulting to log-analyzer`
+          );
+          span.setAttributes({
+            "langgraph.router.selected_agent": "log-analyzer",
+            "langgraph.router.confidence": parsed.confidence,
+            "langgraph.router.method": "llm",
+            "langgraph.router.reason": `low_confidence: ${parsed.reason}`,
+          });
+          span.setStatus({ code: SpanStatusCode.OK });
+          span.end();
+          return {
+            currentAgent: "log-analyzer",
+            iterWithoutProgress: state.iterWithoutProgress + 1,
+          };
+        }
+
+        // Route based on classification
+        const targetAgent = parsed.agent === "unclear" ? "log-analyzer" : parsed.agent;
+
+        span.setAttributes({
+          "langgraph.router.selected_agent": targetAgent,
+          "langgraph.router.confidence": parsed.confidence,
+          "langgraph.router.method": "llm",
+          "langgraph.router.reason": parsed.reason,
+        });
+        span.setStatus({ code: SpanStatusCode.OK });
+        span.end();
+
+        return {
+          currentAgent: targetAgent,
+          iterWithoutProgress: state.iterWithoutProgress + 1,
+        };
+      } catch (error) {
+        // Fallback to log-analyzer on any error
+        console.error("[Router] Classification failed, defaulting to log-analyzer:", error);
+        span.setAttributes({
+          "langgraph.router.selected_agent": "log-analyzer",
+          "langgraph.router.method": "llm",
+          "langgraph.router.reason": "classification_error_fallback",
+        });
+        span.setStatus({ code: SpanStatusCode.ERROR, message: (error as Error).message });
+        span.recordException(error as Error);
+        span.end();
+        return {
+          currentAgent: "log-analyzer",
+          iterWithoutProgress: state.iterWithoutProgress + 1,
+        };
+      }
     }
-
-    // Route based on classification
-    const targetAgent = parsed.agent === "unclear" ? "log-analyzer" : parsed.agent;
-
-    return {
-      currentAgent: targetAgent,
-      iterWithoutProgress: state.iterWithoutProgress + 1,
-    };
-  } catch (error) {
-    // Fallback to log-analyzer on any error
-    console.error("[Router] Classification failed, defaulting to log-analyzer:", error);
-    return {
-      currentAgent: "log-analyzer",
-      iterWithoutProgress: state.iterWithoutProgress + 1,
-    };
-  }
+  );
 }
 
 /**
