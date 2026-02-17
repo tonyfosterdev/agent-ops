@@ -206,8 +206,7 @@ export async function syncToHistory(
  * Load message history from HistoryAdapter as LangGraph messages.
  *
  * This can be used to pre-populate a LangGraph conversation from
- * existing history (e.g., when migrating from Inngest or for
- * threads that predate LangGraph).
+ * existing history (e.g., for threads that predate LangGraph).
  *
  * Note: The LangGraph checkpointer is the primary source of truth
  * for active conversations. This is mainly for migration scenarios.

@@ -17,15 +17,6 @@ import { createAgentGraph } from "./graph";
 import { closeCheckpointer } from "./checkpointer";
 
 /**
- * UUID v4 regex pattern for validation.
- */
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function isValidUUID(value: string): boolean {
-  return typeof value === "string" && UUID_REGEX.test(value);
-}
-
-/**
  * Maximum message length (64KB).
  */
 const MAX_MESSAGE_LENGTH = 65536;

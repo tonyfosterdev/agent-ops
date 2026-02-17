@@ -1,10 +1,6 @@
 /**
  * LangGraphChat Component - Chat interface for LangGraph streaming.
  *
- * This component provides the same UI as the existing Chat component but
- * uses the useLangGraphStream hook for LangGraph SSE streaming instead
- * of @inngest/use-agent.
- *
  * ## Features
  * - Real-time SSE streaming from LangGraph
  * - HITL approval UI for dangerous tools

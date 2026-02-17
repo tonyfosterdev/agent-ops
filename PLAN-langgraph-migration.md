@@ -3330,7 +3330,7 @@ yield emit("hitl.requested", { requestId, toolName, reason, riskLevel });
 | Phase 6: OpenTelemetry | COMPLETE | OTEL callback handler + inline tracing in streaming.ts |
 | Phase 7: History Adapter | **COMPLETE** | Implemented Feb 4, 2026 (was previously skipped) |
 | Phase 8: Integration Testing | COMPLETE | 12 integration tests + 5 crash recovery tests |
-| Phase 9: Cleanup & Cutover | PARTIAL | Inngest removal done; final cleanup pending |
+| Phase 9: Cleanup & Cutover | **COMPLETE** | All Inngest code removed, feature flags removed, docs updated |
 
 ### Critical Issues Resolved
 
@@ -3425,21 +3425,17 @@ npm run test:integration    # Full end-to-end (12 tests)
 npm run test:crash-recovery # Crash recovery scenarios (5 tests)
 ```
 
-### Next Steps (Phase 9 Completion)
+### Phase 9 Completion (February 2026)
 
-Remaining work for full migration completion:
+All Phase 9 work completed:
 
-1. **Remove Inngest packages** (if not already done):
-   ```bash
-   npm uninstall inngest @inngest/agent-kit @inngest/realtime
-   ```
-
-2. **Remove USE_LANGGRAPH feature flag** - Make LangGraph the only implementation
-
-3. **Clean up dead code**:
-   - `isValidUUID` in server.ts (defined but unused)
-   - Any remaining Inngest imports
-
-4. **Update CLAUDE.md** - Remove Inngest references, update architecture docs
-
-5. **Final verification** - Fresh install + full test suite
+1. **Removed `@inngest/use-agent`** from dashboard dependencies
+2. **Removed `VITE_USE_LANGGRAPH` feature flag** - LangGraph is now the only implementation
+3. **Deleted legacy components**: `Chat.tsx`, `MessageList.tsx`, `useHitlState.ts`
+4. **Cleaned dashboard config**: Removed `inngestDevUrl` from `client.ts`, `docker-entrypoint.sh`, `public/config.js`
+5. **Cleaned `.env.example`**: Removed Inngest configuration section
+6. **Deleted dead scripts/docs**: `diagnose-run.ts`, `OTEL_INNGEST_PLAN.md`
+7. **Removed dead code**: Unused `isValidUUID` in `langgraph/server.ts`
+8. **Updated documentation**: `CLAUDE.md`, `ops/README.md`
+9. **Updated E2E config**: Removed feature flag from `playwright.config.ts` and test prerequisites
+10. **Final verification**: Build + tests passing

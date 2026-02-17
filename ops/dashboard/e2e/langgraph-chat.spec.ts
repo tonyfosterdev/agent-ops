@@ -10,7 +10,7 @@
  *
  * Prerequisites:
  * - Docker stack running: ./scripts/start.sh --build -d
- * - Dashboard running with VITE_USE_LANGGRAPH=true
+ * - Dashboard running: cd ops/dashboard && npm run dev
  * - ANTHROPIC_API_KEY set for LLM responses
  */
 

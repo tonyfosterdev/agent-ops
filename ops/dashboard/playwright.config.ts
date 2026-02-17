@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /**
  * Playwright configuration for LangGraph Chat E2E tests.
  *
- * These tests require the full Docker stack to be running with VITE_USE_LANGGRAPH=true.
+ * These tests require the full Docker stack to be running.
  * Run with: npx playwright test
  */
 export default defineConfig({
@@ -54,7 +54,7 @@ export default defineConfig({
 
   // Start the dev server automatically if not already running
   webServer: {
-    command: 'VITE_USE_LANGGRAPH=true npm run dev',
+    command: 'npm run dev',
     url: 'http://localhost:3001',
     reuseExistingServer: !process.env.CI,
     timeout: 120000,
