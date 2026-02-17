@@ -124,6 +124,7 @@ export function ToolApproval({
 
   return (
     <div
+      data-testid="tool-approval"
       className={`${colors.bg} ${colors.border} border rounded-lg p-4 my-4 shadow-sm`}
     >
       {/* Header */}

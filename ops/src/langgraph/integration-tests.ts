@@ -485,7 +485,7 @@ async function testHistoryPersistence(graph: AgentGraph): Promise<void> {
  * with proper structure.
  */
 async function testStreamingEventSequence(): Promise<void> {
-  const threadId = `integration-stream-${randomUUID()}`;
+  const threadId = randomUUID();
   const userId = "test";
 
   const events: StreamEvent[] = [];

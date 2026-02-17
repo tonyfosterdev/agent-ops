@@ -85,7 +85,7 @@ class LangGraphChatPage {
 
   // HITL Approval UI
   get approvalUI() {
-    return this.page.locator('text=Approval Required').locator('..');
+    return this.page.locator('[data-testid="tool-approval"]');
   }
 
   get approveButton() {

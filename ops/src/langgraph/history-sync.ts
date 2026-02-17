@@ -39,6 +39,16 @@ import { historyAdapter, type MessageRole } from '../db/index';
 import type { BaseMessage } from '@langchain/core/messages';
 
 /**
+ * Validate that a string is a valid UUID.
+ * The agent_threads table uses UUID primary keys, so non-UUID thread IDs
+ * cannot be synced to the history adapter.
+ */
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isValidUUID(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
+/**
  * Ensure thread exists in historyAdapter before syncing messages.
  *
  * Creates the thread if it doesn't exist, does nothing if it already exists.
@@ -48,6 +58,10 @@ import type { BaseMessage } from '@langchain/core/messages';
  * @param userId - User ID who owns this thread
  */
 export async function ensureThread(threadId: string, userId: string): Promise<void> {
+  if (!isValidUUID(threadId)) {
+    // Skip history sync for non-UUID thread IDs (e.g. test harnesses)
+    return;
+  }
   await historyAdapter.ensureThread(threadId, userId);
 }
 
@@ -149,6 +163,11 @@ export async function syncToHistory(
     /** Skip messages that already have checksums in DB (default: true via ON CONFLICT) */
   } = {}
 ): Promise<{ synced: number; skipped: number }> {
+  // Skip sync for non-UUID thread IDs (e.g. test harnesses)
+  if (!isValidUUID(threadId)) {
+    return { synced: 0, skipped: messages.length };
+  }
+
   // Ensure thread exists first
   await ensureThread(threadId, userId);
 

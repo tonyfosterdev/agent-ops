@@ -3214,10 +3214,10 @@ ops/src/network.ts        # Replaced by graph.ts
 ops/src/langgraph/
 ├── otel-callback.ts      # LangChain callback to OTEL bridge
 └── test-crash-recovery.ts # Crash recovery test suite
-
-ops/docker/
-└── init-db.sql           # Database init (langgraph schema)
 ```
+
+> **Note**: `ops/docker/init-db.sql` is NOT needed - `PostgresSaver.setup()` automatically
+> creates the `langgraph` schema and all required tables. See Addendum 2 below.
 
 ---
 
@@ -3310,3 +3310,136 @@ yield emit("hitl.requested", { requestId, toolName, reason, riskLevel });
 ### Related Documents
 
 - [RESEARCH-langgraph.md](./RESEARCH-langgraph.md) - Background research with TypeScript examples added
+
+---
+
+## Addendum 2: Implementation Review (February 2026)
+
+> **Date of Review**: February 4, 2026
+
+### Phase Implementation Status
+
+| Phase | Status | Notes |
+|-------|--------|-------|
+| Phase 0: Infrastructure Setup | COMPLETE | LangGraph dependencies installed |
+| Phase 1: Core Graph | COMPLETE | 4-node graph (router, log-analyzer, coding, hitl-approval) |
+| Phase 2: Checkpointer & Durability | COMPLETE | PostgresSaver with `langgraph` schema isolation |
+| Phase 3: HITL Implementation | COMPLETE | `interrupt()` pattern correctly placed FIRST in node |
+| Phase 4: Streaming & Server | COMPLETE | All 8 SSE event types implemented |
+| Phase 5: Dashboard Adaptation | COMPLETE | `useLangGraphStream` hook + `LangGraphChat` component |
+| Phase 6: OpenTelemetry | COMPLETE | OTEL callback handler + inline tracing in streaming.ts |
+| Phase 7: History Adapter | **COMPLETE** | Implemented Feb 4, 2026 (was previously skipped) |
+| Phase 8: Integration Testing | COMPLETE | 12 integration tests + 5 crash recovery tests |
+| Phase 9: Cleanup & Cutover | PARTIAL | Inngest removal done; final cleanup pending |
+
+### Critical Issues Resolved
+
+#### 1. Phase 7 (History Adapter) - NOW IMPLEMENTED
+
+**Problem**: Phase 7 was skipped during initial implementation. The commit labeled "Phase 7"
+actually performed Inngest removal (Phase 9's work). Without history-sync, the REST API
+endpoints for thread listing and message viewing would not reflect LangGraph conversations.
+
+**Resolution**: Created `ops/src/langgraph/history-sync.ts` with:
+- `ensureThread()` - Creates thread in agent_threads if needed
+- `syncToHistory()` - Syncs LangGraph messages to agent_messages table (with deduplication)
+- `loadFromHistory()` - Converts stored messages back to LangGraph format (for migration)
+- `threadExists()` - Helper to check thread existence
+
+**Wiring**: Updated `streaming.ts` to:
+- Call `ensureThread()` before starting the run
+- Collect all messages during streaming
+- Call `syncToHistory()` after successful run completion
+- Log (but don't fail) if history sync fails
+
+**Architecture Clarification**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                      Two Persistence Systems                     │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  LangGraph Checkpointer              HistoryAdapter              │
+│  (langgraph schema)                  (public schema)             │
+│  ┌─────────────────┐                 ┌─────────────────┐        │
+│  │ checkpoints     │                 │ agent_threads   │        │
+│  │ checkpoint_*    │  ──sync───►     │ agent_messages  │        │
+│  └─────────────────┘                 └─────────────────┘        │
+│                                                                  │
+│  Purpose:                            Purpose:                    │
+│  - Graph state durability            - REST API for dashboard    │
+│  - Crash recovery                    - Thread listing            │
+│  - HITL resume                       - Message history viewing   │
+│  - Internal to LangGraph             - User-facing features      │
+│                                                                  │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+#### 2. init-db.sql - NOT NEEDED
+
+**Problem**: Plan specified creating `ops/docker/init-db.sql` with:
+```sql
+CREATE SCHEMA IF NOT EXISTS langgraph;
+```
+
+**Finding**: Investigation of `@langchain/langgraph-checkpoint-postgres` source code
+confirms that `PostgresSaver.setup()` (line 91-95 in dist/index.js) automatically
+creates the schema:
+```javascript
+await client.query(`CREATE SCHEMA IF NOT EXISTS ${this.options.schema}`);
+```
+
+**Resolution**: No init-db.sql needed. The checkpointer handles everything:
+- Creates `langgraph` schema
+- Creates checkpoint tables via migrations
+- Tracks migration versions for idempotency
+- Safe to call `setup()` multiple times
+
+**Plan Update**: Removed `ops/docker/init-db.sql` from file inventory.
+
+### Implementation Deviations (Improvements)
+
+These deviations from the plan are improvements, not regressions:
+
+| Area | Plan | Implementation | Assessment |
+|------|------|----------------|------------|
+| OTEL Architecture | Separate `tracing.ts` module | Inline tracing in streaming.ts + router.ts | Lateral - works fine |
+| OTEL Callback Maps | 4 separate maps (run, chain, llm, tool) | Single unified `spanMap` + `flush()` | Improvement - simpler |
+| Model Initialization | Module-level constants | Lazy initialization pattern | Improvement - testability |
+| Input Extraction | Inline ternary | Dedicated `extractUserInput()` function | Improvement - edge cases |
+| Loop Detection | No reset specified | Agent nodes reset `iterWithoutProgress: 0` | Improvement - accuracy |
+| HITL Routing Fallback | Default to "router" | Default to "coding" | Improvement - efficiency |
+| State Types | Inline `object \| null` | TypeScript interfaces | Improvement - type safety |
+| Test Coverage | ~8 integration + 4 crash | 12 integration + 5 crash recovery | Improvement - coverage |
+| Dangerous Tools | Only shell-execute | + write-file, docker-restart | Improvement - completeness |
+| Server Validation | Minimal | UUID validation, 64KB limit, health endpoint | Improvement - production-ready |
+
+### Test Scripts Summary
+
+```bash
+# All test scripts available in ops/package.json:
+npm run test:langgraph      # Basic routing/graph tests
+npm run test:durability     # Checkpointer persistence
+npm run test:hitl           # HITL approval/denial flow
+npm run test:streaming      # SSE event sequence
+npm run test:integration    # Full end-to-end (12 tests)
+npm run test:crash-recovery # Crash recovery scenarios (5 tests)
+```
+
+### Next Steps (Phase 9 Completion)
+
+Remaining work for full migration completion:
+
+1. **Remove Inngest packages** (if not already done):
+   ```bash
+   npm uninstall inngest @inngest/agent-kit @inngest/realtime
+   ```
+
+2. **Remove USE_LANGGRAPH feature flag** - Make LangGraph the only implementation
+
+3. **Clean up dead code**:
+   - `isValidUUID` in server.ts (defined but unused)
+   - Any remaining Inngest imports
+
+4. **Update CLAUDE.md** - Remove Inngest references, update architecture docs
+
+5. **Final verification** - Fresh install + full test suite

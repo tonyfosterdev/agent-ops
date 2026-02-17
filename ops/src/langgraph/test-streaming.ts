@@ -61,7 +61,7 @@ async function testBasicStreaming(): Promise<boolean> {
   console.log(`\n${colors.blue}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${colors.reset}`);
   log("cyan", "Test 1: Basic streaming - run.started and run.completed");
 
-  const threadId = `stream-test-basic-${randomUUID()}`;
+  const threadId = randomUUID();
   const userId = "test-user";
 
   try {
@@ -129,7 +129,7 @@ async function testAgentSwitching(): Promise<boolean> {
   console.log(`\n${colors.blue}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${colors.reset}`);
   log("cyan", "Test 2: Agent switching - agent.switched events");
 
-  const threadId = `stream-test-agent-${randomUUID()}`;
+  const threadId = randomUUID();
   const userId = "test-user";
 
   try {
@@ -182,7 +182,7 @@ async function testMessageCompletion(): Promise<boolean> {
   console.log(`\n${colors.blue}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${colors.reset}`);
   log("cyan", "Test 3: Message completion - message.complete events");
 
-  const threadId = `stream-test-msg-${randomUUID()}`;
+  const threadId = randomUUID();
   const userId = "test-user";
 
   try {
@@ -228,7 +228,7 @@ async function testToolCalls(): Promise<boolean> {
   console.log(`\n${colors.blue}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${colors.reset}`);
   log("cyan", "Test 4: Tool calls - tool.called events");
 
-  const threadId = `stream-test-tool-${randomUUID()}`;
+  const threadId = randomUUID();
   const userId = "test-user";
 
   try {
@@ -280,7 +280,7 @@ async function testEventStructure(): Promise<boolean> {
   console.log(`\n${colors.blue}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${colors.reset}`);
   log("cyan", "Test 5: Event structure validation");
 
-  const threadId = `stream-test-struct-${randomUUID()}`;
+  const threadId = randomUUID();
   const userId = "test-user";
 
   try {
